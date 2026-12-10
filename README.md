@@ -1,8 +1,10 @@
 # SysWatch
 
-A high performance Linux kernel syscall telemetry engine and real-time C++23 TUI dashboard driven by atomic `sys_enter` tracepoint hooks.
+A Linux kernel syscall telemetry engine and real-time C++23 TUI dashboard driven by atomic `sys_enter` tracepoint hooks.
 
-Engineered around a **zero-allocation hot path** across the kernel, the system intercepts live `sys_enter` tracepoint events inside a non-sleeping atomic context, copies path arguments with page faults disabled, streams fixed-width **176-byte binary records** through a **4096-slot broadcast ring** to readers of `/dev/syscall_monitor`, and renders flicker-free real-time diagnostics at high event rates without inducing desktop or terminal sluggishness.
+![Live table](assets/syscall_monitor_1.png)
+
+The kernel attaches to the `sys_enter` tracepoint, copies path arguments with page faults disabled, and streams fixed-width **176-byte binary records** through a **4096-slot broadcast ring** to readers of `/dev/syscall_monitor`. The probe does not allocate. The TUI reads that ring and draws a live table.
 
 ---
 
@@ -179,12 +181,14 @@ Online references:
 
 ## 🚀 C++23 in the TUI
 
-Four features, each where a C++20 spelling was ambiguous. `std::print` is not used. GCC 12 does not ship `<print>`.
+![Open files](assets/syscall_monitor_2.png)
 
-1. `std::span<const uint8_t>` in `decode_events`, in `main.cpp`. A pointer and a length can be swapped. A span cannot. A count that is not a multiple of 176 is rejected.
-2. `std::expected<std::unique_ptr<Fd>, int>` from `open_device`. An empty `unique_ptr` used to mean "open failed". `expected` carries the errno. The caller still falls back to the simulator.
-3. `std::to_underlying` converts `Key` to the integer the key parser returns.
-4. `consteval sm_is_pow2` checks that the ring size (4096) is a power of two. `static_assert` checks that the record is 176 bytes.
+Two features are C++23. The rest of the TUI is C++20 or older. `std::print` is not used. GCC 12 does not ship `<print>`.
+
+1. `std::expected<std::unique_ptr<Fd>, int>` from `open_device`. An empty `unique_ptr` used to mean "open failed". `expected` carries the errno. The caller still falls back to the simulator.
+2. `std::to_underlying` converts `Key` to the integer the key parser returns.
+
+`std::span<const uint8_t>` in `decode_events` and `consteval sm_is_pow2` are C++20. The span carries the buffer and its length together, so a short `read` cannot be decoded as a torn record. The `consteval` check fails the build if the ring size is not a power of two. A `static_assert` checks that the record is 176 bytes.
 
 Release builds use CMake's `-O3`, add `-fno-plt`, and turn on LTO when the toolchain supports it. `-march=native` is opt-in (`-DSYSWATCH_NATIVE=ON`), because such a binary may not run on another CPU.
 
@@ -196,6 +200,9 @@ Threading: the TUI runs on one thread. In simulator mode a generator thread writ
 
 ```text
 .
+├── assets/                    screenshots used by this README
+│   ├── syscall_monitor_1.png  live table, filter overlay
+│   └── syscall_monitor_2.png  lsof inspector
 ├── LICENSE
 ├── THIRD_PARTY_NOTICES.md
 ├── README.md
@@ -263,6 +270,12 @@ Hide rules live in `./filters.xml` (the current directory), or in the file given
 `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` are understood and written back; comments are skipped; malformed rules are ignored.
 
 The capture file is `strace_<host>_<yyyymmdd>_<hhmmss>.log` in the current directory, pipe-separated, with the time as nanoseconds since the epoch. Row times on screen are local time.
+
+### List open files
+
+`L` runs `lsof -n -P -p <pid>` for the selected row, if `lsof` is on `PATH`. The TUI spawns it directly with `posix_spawnp`, with no shell. Its output replaces the table until `Esc`. Home, End, Up, Down, Page Up and Page Down scroll that list.
+
+The helper's own syscalls would otherwise fill the table. Records from that child, and records named `lsof` that fall inside the run's time window, are dropped. If `lsof` is not installed, the `L` key is not shown.
 
 ---
 
